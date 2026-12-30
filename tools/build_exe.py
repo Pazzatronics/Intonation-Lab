@@ -23,12 +23,18 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 APP = "Intonation Lab"
 DIST = ROOT / "dist"
 OUT = DIST / APP
+# PyInstaller works in the system temp folder, not in the project folder: if the project sits in a
+# synced folder (OneDrive, Dropbox), the sync program holds new files open and the build fails
+# with "Access is denied". Only the finished result is copied into dist/.
+WORK = pathlib.Path(tempfile.gettempdir()) / "intonation-lab-build"
+STAGE = WORK / "dist" / APP
 sys.path.insert(0, str(ROOT))
 
 
@@ -154,11 +160,11 @@ def main() -> int:
     with_asio = "--with-asio" in sys.argv
     import intonation_lab
     app_version = intonation_lab.__version__
-    remove_tree(DIST)
-    work = ROOT / "build"
-    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed",
+    remove_tree(WORK)
+    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--windowed",
                     "--name", APP, "--collect-all", "_sounddevice_data",
-                    "--distpath", str(DIST), "--workpath", str(work), "--specpath", str(work),
+                    "--distpath", str(WORK / "dist"), "--workpath", str(WORK / "work"),
+                    "--specpath", str(WORK / "work"),
                     str(ROOT / "IntonationLab.py")], check=True, cwd=ROOT)
 
     # 1. ASIO out, and proof that it is out
@@ -167,43 +173,53 @@ def main() -> int:
         print("\n--with-asio: the ASIO library stays inside. Distributing this build needs your own\n"
               "ASIO SDK license from Steinberg. Do not publish it as this project's release.\n")
     else:
-        for f in asio_files(OUT):
+        for f in asio_files(STAGE):
             f.unlink()
-            removed.append(f.relative_to(OUT).as_posix())
-        left = asio_files(OUT)
+            removed.append(f.relative_to(STAGE).as_posix())
+        left = asio_files(STAGE)
         if left:
             print("STOPPING: ASIO files are still in the build:", [str(f) for f in left])
             return 1
-    for junk in list(OUT.rglob("libportaudio.dylib")) + [d for d in OUT.rglob(".github") if d.is_dir()]:
+    for junk in list(STAGE.rglob("libportaudio.dylib")) + [d for d in STAGE.rglob(".github") if d.is_dir()]:
         shutil.rmtree(junk) if junk.is_dir() else junk.unlink()          # macOS library, upstream CI files
-    plain = [f for f in OUT.rglob("libportaudio*.dll") if "asio" not in f.name.lower()]
+    plain = [f for f in STAGE.rglob("libportaudio*.dll") if "asio" not in f.name.lower()]
     if not plain:
         print("STOPPING: the plain PortAudio library is missing from the build.")
         return 1
 
     # 2. what travels with the exe
     for name in ("LICENSE", "NOTICE", "README.md"):
-        shutil.copyfile(ROOT / name, OUT / name)
-    shutil.copytree(ROOT / "asio", OUT / "asio", ignore=shutil.ignore_patterns("*.dll", "*.part"))
-    shutil.copytree(ROOT / "licenses", OUT / "licenses")
-    license_report = copy_package_licenses(OUT / "licenses")
-    (OUT / "THIRD-PARTY-NOTICES.txt").write_text(notices(app_version, with_asio), encoding="utf-8")
-    if not with_asio and asio_files(OUT):
-        print("STOPPING: an ASIO file was copied into the build:", asio_files(OUT))
+        shutil.copyfile(ROOT / name, STAGE / name)
+    shutil.copytree(ROOT / "asio", STAGE / "asio", ignore=shutil.ignore_patterns("*.dll", "*.part"))
+    shutil.copytree(ROOT / "licenses", STAGE / "licenses")
+    license_report = copy_package_licenses(STAGE / "licenses")
+    (STAGE / "THIRD-PARTY-NOTICES.txt").write_text(notices(app_version, with_asio), encoding="utf-8")
+    if not with_asio and asio_files(STAGE):
+        print("STOPPING: an ASIO file was copied into the build:", asio_files(STAGE))
         return 1
 
-    # 3. the zip
+    # 3. the zip, then the finished result into dist/
     tag = "-with-asio-NOT-FOR-RELEASE" if with_asio else ""
-    zip_base = DIST / f"Intonation-Lab-{app_version}-windows-x64{tag}"
-    archive = shutil.make_archive(str(zip_base), "zip", root_dir=DIST, base_dir=APP)
+    zip_name = f"Intonation-Lab-{app_version}-windows-x64{tag}"
+    shutil.make_archive(str(WORK / "dist" / zip_name), "zip", root_dir=WORK / "dist", base_dir=APP)
+    remove_tree(DIST)
+    shutil.copytree(WORK / "dist", DIST)
+    archive = DIST / f"{zip_name}.zip"
+    if not with_asio and asio_files(OUT):
+        print("STOPPING: an ASIO file is in dist:", asio_files(OUT))
+        return 1
     size = sum(f.stat().st_size for f in OUT.rglob("*") if f.is_file())
     print(f"\nBuilt {OUT}")
-    print(f"  version {app_version}, {size / 1e6:.0f} MB unpacked, zip {pathlib.Path(archive).stat().st_size / 1e6:.0f} MB")
+    print(f"  version {app_version}, {size / 1e6:.0f} MB unpacked, zip {archive.stat().st_size / 1e6:.0f} MB")
     print(f"  ASIO libraries removed: {removed or 'none found'}" if not with_asio else "  ASIO library kept inside")
     print(f"  audio library inside: {[f.name for f in plain]}")
     for line in license_report:
         print("  licenses copied for", line)
     print(f"  zip: {archive}")
+    try:
+        remove_tree(WORK)
+    except OSError:
+        pass                                   # a leftover temp folder is harmless
     return 0
 
 
