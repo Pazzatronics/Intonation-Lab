@@ -16,17 +16,40 @@ Steinberg and follow its terms: the result is then yours to answer for, not this
 from __future__ import annotations
 
 import importlib.metadata as md
+import os
 import pathlib
 import platform
 import shutil
+import stat
 import subprocess
 import sys
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 APP = "Intonation Lab"
 DIST = ROOT / "dist"
 OUT = DIST / APP
 sys.path.insert(0, str(ROOT))
+
+
+def remove_tree(path: pathlib.Path) -> None:
+    """Delete a folder even when a sync or antivirus program has just had its files open.
+    (In a OneDrive folder a plain delete fails with "Access is denied" for a few seconds.)"""
+    def writable_then_retry(func, target, _exc):
+        os.chmod(target, stat.S_IWRITE)
+        func(target)
+    handler = {"onexc": writable_then_retry} if sys.version_info >= (3, 12) else {"onerror": writable_then_retry}
+    for attempt in range(20):
+        if not path.exists():
+            return
+        try:
+            shutil.rmtree(path, **handler)
+            return
+        except OSError as exc:
+            if attempt == 19:
+                raise
+            print(f"  waiting for {path.name} to be released ({exc.__class__.__name__}), try {attempt + 1}")
+            time.sleep(3)
 
 
 def version_of(*names: str) -> str:
@@ -131,8 +154,7 @@ def main() -> int:
     with_asio = "--with-asio" in sys.argv
     import intonation_lab
     app_version = intonation_lab.__version__
-    if DIST.exists():
-        shutil.rmtree(DIST)
+    remove_tree(DIST)
     work = ROOT / "build"
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed",
                     "--name", APP, "--collect-all", "_sounddevice_data",
