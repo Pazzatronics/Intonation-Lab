@@ -6,27 +6,70 @@ tuner too, but only to get it close: the intonation value does not depend on it.
 
 ![The fret map, the note to play and the saddle advice, shown with the built-in demo guitar](docs/screenshot.png)
 
-Version 0.3 (30 Dec 2026). Windows 10/11. 6-string guitars. Free to use, including in paid repair
+Version 0.4 (30 Dec 2026). Windows 10/11. 6-string guitars. Free to use, including in paid repair
 work. Not for resale: see [License](#license).
 
 ## Start
 
-1. Get the folder: on GitHub press **Code > Download ZIP** and unzip it anywhere, or
+There are two ways to get it. They measure identically.
+
+**The stand-alone copy (nothing to install).**
+1. Open [Releases](https://github.com/Pazzatronics/Intonation-Lab/releases), download the
+   `Intonation-Lab-...-windows-x64.zip` file, and unzip it anywhere.
+2. Run **Intonation Lab.exe** in the folder. Python and the libraries are inside it.
+3. Windows may say "Windows protected your PC" the first time, because the exe is not code-signed.
+   Choose **More info**, then **Run anyway**.
+
+This copy has no ASIO software inside. WASAPI works with every interface; to add ASIO, see
+[ASIO](#asio).
+
+**The source copy (needs Python).**
+1. On GitHub press **Code > Download ZIP** and unzip it anywhere, or
    `git clone https://github.com/Pazzatronics/Intonation-Lab`.
 2. Double-click **Run Intonation Lab.bat**. The first run sets itself up (a few minutes, internet
    needed once). It needs Python 3.10 or newer; if Python is missing the window tells you how to get it.
-3. In the **Input** card pick the driver type, the device and the input your guitar is plugged into.
+
+Then, in either copy, use the **Input** card to pick the driver type, the device and the input your
+guitar is plugged into.
 
 | Driver type | Use it when |
 |---|---|
-| ASIO | You have an interface with its own driver (MOTU M2: "MOTU M Series", Focusrite: "Focusrite USB ASIO"). Only one program can hold an ASIO driver, so close your DAW first. |
+| ASIO | You have an interface with its own driver (MOTU M2: "MOTU M Series", Focusrite: "Focusrite USB ASIO"). Only one program can hold an ASIO driver, so close your DAW first. In the stand-alone copy it appears once you [add it](#asio). |
 | WASAPI | Works with every interface and every built-in sound card. Use this if the DAW is open. |
 | WDM-KS, DirectSound, MME | Older Windows routes. There for odd hardware. |
 | Demo | Nothing plugged in. A simulated guitar with built-in faults plays each note for you. |
 
 Accuracy is the same on all of them. Low latency is what ASIO buys you, and a tuner does not need it.
 
-**Check audio devices.bat** prints what each driver type can see, if your interface is not showing up.
+**Check audio devices.bat** prints what each driver type can see, if your interface is not showing up
+(source copy). In the stand-alone copy, `"Intonation Lab.exe" --list-devices --out devices.txt` writes
+the same list to `devices.txt`.
+
+## ASIO
+
+You do not need ASIO to measure a guitar. WASAPI reads just as accurately and works while a DAW is
+open. ASIO only shortens the delay between plucking and seeing.
+
+ASIO is Steinberg's technology, with Steinberg's own license terms. So the stand-alone copy is
+handed out without it, and each person adds it for their own use:
+
+- **Source copy:** nothing to do. The set-up downloads the ASIO-capable audio library with the
+  rest, and ASIO is in the Driver type list from the first run.
+- **Stand-alone copy:** open the `asio` folder beside `Intonation Lab.exe`, double-click
+  **Add ASIO.bat**, answer Y, then restart the app. It downloads one file
+  (`libportaudio64bit-asio.dll`, about 340 KB) from the
+  [python-sounddevice project](https://github.com/spatialaudio/portaudio-binaries) and checks it is
+  the exact file expected before keeping it. To do the same by hand, or to take ASIO out again, see
+  `asio/README.txt`.
+
+The app looks in that `asio` folder first, then at the library the set-up installed. If it finds
+neither, it loads the plain library and leaves ASIO out of the list. **About Intonation Lab** in the
+Ctrl+K menu shows which one is loaded.
+
+Building your own copy with ASIO inside (`python tools/build_exe.py --with-asio`) is possible, but
+giving that build to anyone else is distributing Steinberg's technology and needs your own
+[ASIO SDK license from Steinberg](https://www.steinberg.net/developers/). This project's releases
+are always built without it.
 
 ## Measuring a guitar
 
@@ -161,6 +204,14 @@ On a real PC (Windows 11, Python 3.14, MOTU M Series, 30 Dec 2026):
 - Not yet checked on real hardware: a Focusrite, a built-in sound card, and the 0.3 fix itself
   (tested so far on simulated versions of those two notes).
 
+The stand-alone copy (built by GitHub's Windows build server on each release, `tools/smoke_exe.py`):
+- The test suite below passes on Windows before the build.
+- The built exe runs its self-test, loads the plain audio library, lists driver types without
+  ASIO, and opens its window.
+- On a copy of the folder, **Add ASIO.bat** fetches the file, the exe loads it and lists ASIO;
+  a damaged file in its place does not stop the app from starting.
+- Not checked: the built exe with a real interface. A build server has no audio hardware.
+
 On simulated signals (`python tests/run_all.py`, five suites):
 - Pitch engine, 132 stiff-string notes, 62 Hz to 1.3 kHz, 44.1 to 192 kHz: worst error 0.11 cent
   (a low B sitting 1.7 Hz from mains hum; 0.03 cent typical).
@@ -181,9 +232,19 @@ Known limits:
   reads about 3 cents sharp. Pluck lightly and evenly; that is the largest error left.
 - The refusal thresholds were set on simulated signals and checked against one real guitar
   (75 notes). Other pickups and interfaces may need them moved.
-- **Build exe.bat** has only been proven on Linux.
+- The stand-alone copy is not code-signed, so Windows shows a warning the first time it runs.
 - 6 strings only. No multi-scale (fan fret) geometry. Saddle advice assumes the nut + saddle
   model, so it is a starting point, not a finished setup.
+
+## Changes in 0.4
+
+- A stand-alone Windows copy under Releases: unzip and run, nothing to install. It is built and
+  checked by GitHub's Windows build server (`.github/workflows/build-exe.yml`).
+- ASIO is optional. The app starts without an ASIO library, and picks one up from the `asio`
+  folder or from the set-up's own download. The stand-alone copy ships without it.
+- `--out FILE` writes what `--list-devices` and `--selftest` print to a file (the exe has no
+  console window). **About Intonation Lab** in the Ctrl+K menu lists the licenses and the audio
+  library in use.
 
 ## Changes in 0.3
 
@@ -222,19 +283,28 @@ condition.
 
 ## Third-party parts
 
-The license above covers this project's own code. The app runs on NumPy (BSD), PySide6 / Qt (LGPL)
-and sounddevice / PortAudio (MIT), which `pip` installs under their own licenses. ASIO support comes
-from the PortAudio build shipped inside the `sounddevice` package. ASIO is Steinberg's technology and
-is licensed by them separately, so check their terms before handing out a built exe. The measuring
-code (`dsp.py`, `theory.py`, `capture.py`) is plain NumPy with no audio or screen dependencies.
+The license above covers this project's own code. The app runs on NumPy (BSD), PySide6 / Qt (LGPL
+version 3) and sounddevice / PortAudio (MIT).
+
+- **Source copy:** `pip` downloads those to your PC under their own licenses. Nothing of theirs is
+  in this repository.
+- **Stand-alone copy:** they are inside the zip, so it also carries `THIRD-PARTY-NOTICES.txt` and a
+  `licenses` folder. Qt stays in separate files there, which you may replace with your own builds;
+  the notices file says where its source code is. No ASIO software is inside (see [ASIO](#asio)).
+
+The measuring code (`dsp.py`, `theory.py`, `capture.py`) is plain NumPy with no audio or screen
+dependencies.
 
 ## Folder
 
 ```
 Run Intonation Lab.bat      start here
 Check audio devices.bat     lists inputs per driver type
-Build exe.bat               makes a stand-alone exe (not yet run on Windows)
+Build exe.bat               makes the stand-alone copy on your own PC (runs tools/build_exe.py)
 LICENSE, NOTICE             the license and the copyright notice
+asio/                       how to add ASIO to the stand-alone copy (README.txt, Add ASIO.bat)
+licenses/                   license texts that travel with the stand-alone copy
+tools/                      build_exe.py (the build), smoke_exe.py (checks the built copy)
 intonation_lab/
   dsp.py        pitch measurement
   theory.py     tunings, temperament, nut/saddle fit, sweetening, chords
@@ -257,3 +327,7 @@ diagnostics/    capture log.csv and optional recordings (made by the app, not ke
 3. Are we all tuning our guitars wrong? *Guitar World*. Accessed December 30, 2026.
    https://www.guitarworld.com/lessons/are-we-all-tuning-our-guitars-wrong
 4. Commons Clause License Condition v1.0. Accessed December 30, 2026. https://commonsclause.com
+5. The Qt Company. Obligations of the GPL and LGPL. Accessed December 30, 2026.
+   https://www.qt.io/licensing/open-source-lgpl-obligations
+6. Steinberg Media Technologies. ASIO SDK proprietary licensing FAQ. Accessed December 30, 2026.
+   https://forums.steinberg.net/t/asio-sdk-proprietary-licensing-faq/1044024

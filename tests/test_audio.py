@@ -98,7 +98,101 @@ class FakeStream:
     def close(self): self.running = False
 
 
+STUB_SOUNDDEVICE = r"""
+# Stands in for sounddevice's own start-up code (0.5.x), which is what decides which library loads.
+import os
+from ctypes.util import find_library as _find_library
+
+def _dlopen(path):
+    if not os.path.isfile(path) or open(path, "rb").read(3) == b"bad":
+        raise OSError("cannot load " + path)
+    return path
+
+try:
+    _libname = _find_library("portaudio")
+    if _libname is None:
+        raise OSError("PortAudio library not found")
+    _lib = _dlopen(_libname)
+except OSError:
+    _name = "libportaudio64bit-asio.dll" if "SD_ENABLE_ASIO" in os.environ else "libportaudio64bit.dll"
+    import _sounddevice_data
+    _libname = os.path.join(next(iter(_sounddevice_data.__path__)), "portaudio-binaries", _name)
+    _lib = _dlopen(_libname)
+"""
+
+
+def run_asio_loader():
+    """Which audio library loads in each kind of install. The real check, on Windows with the real
+    libraries, is tools/smoke_exe.py in the GitHub build; this covers the decisions on any machine."""
+    import ctypes.util, os, tempfile
+    from unittest import mock
+    name = audio.asio_dll_name()
+    assert name == "libportaudio64bit-asio.dll", name
+    original_find = ctypes.util.find_library
+    saved_env = {k: os.environ.get(k) for k in ("SD_ENABLE_ASIO", "INTONATION_NO_ASIO")}
+
+    def scenario(packaged_asio, dropped=None, env=()):
+        """Build a pretend install, load the audio library the way the app does, report what loaded."""
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        site, root = tmp / "site", tmp / "app"
+        bins = site / "_sounddevice_data" / "portaudio-binaries"
+        bins.mkdir(parents=True)
+        (site / "_sounddevice_data" / "__init__.py").write_text("")
+        (site / "sounddevice.py").write_text(STUB_SOUNDDEVICE)
+        (bins / "libportaudio64bit.dll").write_bytes(b"plain")
+        if packaged_asio:
+            (bins / name).write_bytes(b"asio")
+        (root / "asio").mkdir(parents=True)
+        if dropped is not None:
+            (root / "asio" / name).write_bytes(dropped)
+        for k in ("SD_ENABLE_ASIO", "INTONATION_NO_ASIO"):
+            os.environ.pop(k, None)
+        os.environ.update(dict(env))
+        for m in ("sounddevice", "_sounddevice_data"):
+            sys.modules.pop(m, None)
+        sys.path.insert(0, str(site))
+        try:
+            with mock.patch.object(audio, "_is_windows", lambda: True), \
+                    mock.patch.object(audio, "app_root", lambda: root):
+                mod, source, note = audio._load_sounddevice()
+        finally:
+            sys.path.remove(str(site))
+            for m in ("sounddevice", "_sounddevice_data"):
+                sys.modules.pop(m, None)
+        assert ctypes.util.find_library is original_find, "the library search is put back as it was"
+        return pathlib.Path(mod._libname), source, note, "SD_ENABLE_ASIO" in os.environ, root
+
+    try:
+        # the stand-alone exe: no ASIO library inside, even if the PC has SD_ENABLE_ASIO set globally
+        lib, source, note, env_set, _ = scenario(packaged_asio=False, env={"SD_ENABLE_ASIO": "1"}.items())
+        assert (lib.name, source, note, env_set) == ("libportaudio64bit.dll", "", "", False)
+        # the launcher version: pip brought the ASIO library with it
+        lib, source, note, env_set, _ = scenario(packaged_asio=True)
+        assert (lib.name, source, env_set) == (name, "sounddevice package", True) and "_sounddevice_data" in str(lib)
+        # the exe after the user adds the file to the asio folder
+        lib, source, note, env_set, root = scenario(packaged_asio=False, dropped=b"asio")
+        assert (lib, source, note, env_set) == (root / "asio" / name, "asio folder", "", False)
+        # a file in the asio folder wins over the packaged one
+        lib, source, note, env_set, root = scenario(packaged_asio=True, dropped=b"asio")
+        assert (lib, source) == (root / "asio" / name, "asio folder")
+        # a damaged or wrong file there: the app still starts, without ASIO, and says why
+        lib, source, note, env_set, _ = scenario(packaged_asio=False, dropped=b"bad file")
+        assert (lib.name, source, env_set) == ("libportaudio64bit.dll", "", False) and "could not be loaded" in note
+        # --no-asio
+        lib, source, note, env_set, _ = scenario(packaged_asio=True, dropped=b"asio",
+                                                 env={"INTONATION_NO_ASIO": "1"}.items())
+        assert (lib.name, source, env_set) == ("libportaudio64bit.dll", "", False)
+    finally:
+        for k, v in saved_env.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+    print("audio library choice: exe without ASIO, launcher with ASIO, file added to the asio folder, "
+          "damaged file, --no-asio: all as intended")
+
+
 def run():
+    run_asio_loader()
     fake = FakeSD()
     audio.sd = fake
     devs = audio.list_inputs()

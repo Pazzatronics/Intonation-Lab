@@ -5,6 +5,8 @@ __pycache__/
 venv/
 
 # Made by the app or by the build
+asio/*.dll
+asio/*.part
 diagnostics/
 shots/
 build/

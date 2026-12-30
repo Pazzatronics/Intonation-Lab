@@ -5,6 +5,7 @@ import csv
 import math
 import os
 import pathlib
+import sys
 import time
 import wave
 
@@ -30,7 +31,7 @@ LOG_FIELDS = ["time", "verdict", "reason", "note", "string", "fret", "expected_h
 
 def diagnostics_dir() -> pathlib.Path:
     """Next to the app when that is writable (so it is easy to find), else in the user's app data."""
-    here = pathlib.Path(__file__).resolve().parents[2] / "diagnostics"
+    here = audio.app_root() / "diagnostics"
     try:
         here.mkdir(exist_ok=True)
         return here
@@ -506,8 +507,27 @@ class MainWindow(QtWidgets.QMainWindow):
             ("Export map image", "", self.export_image),
             ("Rescan audio devices", "", self.rescan_devices),
             ("Use the demo guitar (no interface)", "", self.use_demo),
+            ("About Intonation Lab and its licenses", "", self.show_about),
         ]
         self.cmd = CommandMenu(self, self._actions)
+
+    def about_text(self) -> str:
+        from .. import __version__
+        return (f"{APP_NAME} {__version__}\n"
+                "Copyright (c) 2026 Connor Mack. MIT License with the Commons Clause: free to use, "
+                "including in paid work; not for resale. The terms are in the LICENSE file.\n\n"
+                "This program uses Qt (through PySide6) under the GNU Lesser General Public License "
+                "version 3, with NumPy, sounddevice and PortAudio under their own licenses. "
+                "THIRD-PARTY-NOTICES.txt and the licenses folder beside the app have the details.\n\n"
+                f"Audio library: {audio.library_summary()}\n"
+                "https://github.com/Pazzatronics/Intonation-Lab")
+
+    def show_about(self) -> None:
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle("About")
+        box.setText(self.about_text())
+        box.addButton("Close", QtWidgets.QMessageBox.AcceptRole)
+        box.exec()
 
     # ================================================================= devices
     def _load_devices(self, keep: audio.InputDevice | None = None) -> None:
@@ -554,8 +574,14 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.input_info.setText("Demo: a simulated guitar with built-in intonation faults plays each note "
                                         "for you. Nothing needs to be plugged in.")
             elif dev:
-                self.input_info.setText(f"{dev.samplerate / 1000:g} kHz, {dev.channels} input"
-                                        f"{'s' if dev.channels != 1 else ''}. Not listening yet.")
+                text = (f"{dev.samplerate / 1000:g} kHz, {dev.channels} input"
+                        f"{'s' if dev.channels != 1 else ''}. Not listening yet.")
+                if audio.ASIO_NOTE:
+                    text += " " + audio.ASIO_NOTE
+                elif sys.platform == "win32" and audio.sd is not None and not audio.ASIO_SOURCE \
+                        and os.environ.get("INTONATION_NO_ASIO") != "1":
+                    text += " ASIO is not in this copy; the asio folder beside the app says how to add it."
+                self.input_info.setText(text)
 
     def current_device(self) -> audio.InputDevice | None:
         return self.dev_combo.currentData()
@@ -1348,10 +1374,14 @@ def run(argv: list[str]) -> int:
     app.setStyleSheet(T.STYLESHEET)
     app.setFont(T.font(13))
     win = MainWindow()
-    if "--demo" in argv:
+    if "--demo" in argv or "--smoke" in argv:
         win.use_demo()
     win.show()
     for a in argv[1:]:
         if a.endswith(".json") and os.path.isfile(a):
             win.load_path(a)
+    if "--smoke" in argv:                            # build check: the window came up, close it again
+        print(f"Window opened: {win.width()} x {win.height()}, driver types offered: "
+              f"{[win.api_combo.itemText(i) for i in range(win.api_combo.count())]}")
+        QtCore.QTimer.singleShot(3000, app.quit)
     return app.exec()

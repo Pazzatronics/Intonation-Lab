@@ -1,0 +1,57 @@
+name: Build Windows exe
+
+# Every push to main: test, build the stand-alone copy and check it.
+# A tag like v0.4.0: the same, then publish the zip as a release.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install libraries
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: Tests (measuring engine, capture checks, audio layer, window)
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONUTF8: "1"
+        run: python tests/run_all.py
+
+      - name: Build the stand-alone copy (no ASIO library inside)
+        run: python tools/build_exe.py
+
+      - name: Check the built copy
+        env:
+          PYTHONUTF8: "1"
+        run: python tools/smoke_exe.py
+
+      - name: Keep the zip with this run
+        uses: actions/upload-artifact@v7
+        with:
+          name: Intonation-Lab-windows-x64
+          path: dist/*.zip
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = (Get-ChildItem dist/*.zip).FullName
+          gh release create "$env:GITHUB_REF_NAME" "$zip" --title "Intonation Lab $env:GITHUB_REF_NAME" --notes-file .github/release-notes.md

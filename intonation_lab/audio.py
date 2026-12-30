@@ -1,30 +1,118 @@
-"""Audio input: every driver type Windows offers, ASIO included, plus Demo mode.
+"""Audio input: every driver type Windows offers, plus Demo mode.
 
-ASIO: the sounddevice package ships two PortAudio builds on Windows and only
-loads the ASIO one when SD_ENABLE_ASIO is set *before* the import, so that is
-done here. With it set, an interface shows up once per driver type (ASIO,
-WASAPI, WDM-KS, DirectSound, MME) and any of them can be used.
+ASIO is optional. It needs a PortAudio library built with ASIO support, and this
+module looks for one in two places before the audio library loads:
+
+1. the `asio` folder beside the app (a file the user put there; see asio/README.txt),
+2. the copy that `pip install sounddevice` brings with it (the launcher version).
+
+If neither is there (the stand-alone exe ships without one), the plain library
+loads and WASAPI, WDM-KS, DirectSound and MME all work as usual.
 """
 from __future__ import annotations
 
+import ctypes.util
 import os
+import pathlib
+import platform
+import sys
+import sysconfig
 from dataclasses import dataclass
 
 import numpy as np
 
 from . import synth
 
-# sounddevice looks only at whether SD_ENABLE_ASIO exists, not at its value.
-if os.environ.get("INTONATION_NO_ASIO") == "1":      # see --no-asio in __main__
+
+def app_root() -> pathlib.Path:
+    """The folder the user sees: beside the exe in a built copy, the project folder otherwise."""
+    if getattr(sys, "frozen", False):
+        return pathlib.Path(sys.executable).resolve().parent
+    return pathlib.Path(__file__).resolve().parents[1]
+
+
+def asio_dll_name() -> str:
+    """The file name sounddevice itself uses for this kind of PC."""
+    plat = sysconfig.get_platform()
+    kind = "arm64" if ("arm64" in plat or "aarch64" in plat) else platform.architecture()[0]
+    return f"libportaudio{kind}-asio.dll"
+
+
+def find_asio_library(folder: pathlib.Path | None = None) -> tuple[str, str]:
+    """(path, where it came from) of an ASIO-capable PortAudio library, or ("", "")."""
+    name = asio_dll_name()
+    dropped = (folder if folder is not None else app_root() / "asio") / name
+    if dropped.is_file():
+        return str(dropped), "asio folder"
+    try:
+        import _sounddevice_data
+        packaged = pathlib.Path(next(iter(_sounddevice_data.__path__))) / "portaudio-binaries" / name
+        if packaged.is_file():
+            return str(packaged), "sounddevice package"
+    except Exception:
+        pass
+    return "", ""
+
+
+def _is_windows() -> bool:
+    return sys.platform == "win32"
+
+
+def _load_sounddevice():
+    """Import sounddevice with or without ASIO. Returns (module, asio source, note for the user)."""
+    want_asio = _is_windows() and os.environ.get("INTONATION_NO_ASIO") != "1"   # --no-asio
+    path, source = find_asio_library() if want_asio else ("", "")
+    # sounddevice looks only at whether SD_ENABLE_ASIO exists. Set it only when its own packaged
+    # ASIO library is really there: with the variable set and the file missing, nothing loads at all.
     os.environ.pop("SD_ENABLE_ASIO", None)
-else:
-    os.environ.setdefault("SD_ENABLE_ASIO", "1")
+    if source == "sounddevice package":
+        os.environ["SD_ENABLE_ASIO"] = "1"
+    original = ctypes.util.find_library
+    if source == "asio folder":
+        # sounddevice asks find_library("portaudio") first and loads whatever path comes back,
+        # so answer with the user's file. If Windows cannot load it, sounddevice falls back
+        # to its plain library and the app still runs.
+        ctypes.util.find_library = lambda name: path if name == "portaudio" else original(name)
+    try:
+        import sounddevice
+    finally:
+        ctypes.util.find_library = original
+    note = ""
+    if source == "asio folder" and os.path.normcase(str(getattr(sounddevice, "_libname", ""))) != os.path.normcase(path):
+        source = ""
+        note = (f"The file in the asio folder ({asio_dll_name()}) could not be loaded, so ASIO is off. "
+                "Download it again; it must be the 64-bit file for a 64-bit copy of the app.")
+    return sounddevice, source, note
+
+
+ASIO_SOURCE = ""          # "", "asio folder" or "sounddevice package"
+ASIO_NOTE = ""            # set when a file in the asio folder was found but would not load
 try:
-    import sounddevice as sd
+    sd, ASIO_SOURCE, ASIO_NOTE = _load_sounddevice()
     SD_ERROR = ""
 except Exception as exc:                      # no PortAudio on this machine
     sd = None
     SD_ERROR = str(exc)
+
+
+def library_summary() -> str:
+    """One line for the self-test, the device list and bug reports."""
+    if sd is None:
+        return f"not loaded ({SD_ERROR})"
+    name = os.path.basename(str(getattr(sd, "_libname", "") or "PortAudio"))
+    asio = f"ASIO on (from the {ASIO_SOURCE})" if ASIO_SOURCE else "ASIO off"
+    return f"{name}, {asio}" + (f". {ASIO_NOTE}" if ASIO_NOTE else "")
+
+
+def driver_types() -> list[str]:
+    """Every driver type the loaded library was built with, whether or not a device uses it."""
+    if sd is None:
+        return []
+    try:
+        return [a["name"] for a in sd.query_hostapis()]
+    except Exception:
+        return []
+
 
 DEMO_API = "Demo (no interface needed)"
 API_ORDER = ["ASIO", "Windows WASAPI", "Windows WDM-KS", "Windows DirectSound", "MME"]

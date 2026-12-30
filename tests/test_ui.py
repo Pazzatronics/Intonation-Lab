@@ -181,6 +181,9 @@ def run():
     w.dev_combo.addItem("Ghost Interface", bad); w.dev_combo.setCurrentIndex(w.dev_combo.count() - 1)
     w.start_listening(); assert not w.listening
     print("bad device message:", w.input_info.text())
+    about = w.about_text()
+    assert "Lesser General Public License" in about and "not for resale" in about and "Audio library:" in about
+    assert any(a[0].startswith("About Intonation Lab") for a in w._actions), "About is in the Ctrl+K menu"
     w.session.dirty = False; w.close()
     print("UI TESTS PASSED")
 
