@@ -204,13 +204,19 @@ On a real PC (Windows 11, Python 3.14, MOTU M Series, 30 Dec 2026):
 - Not yet checked on real hardware: a Focusrite, a built-in sound card, and the 0.3 fix itself
   (tested so far on simulated versions of those two notes).
 
-The stand-alone copy (built by GitHub's Windows build server on each release, `tools/smoke_exe.py`):
-- The test suite below passes on Windows before the build.
-- The built exe runs its self-test, loads the plain audio library, lists driver types without
-  ASIO, and opens its window.
-- On a copy of the folder, **Add ASIO.bat** fetches the file, the exe loads it and lists ASIO;
-  a damaged file in its place does not stop the app from starting.
-- Not checked: the built exe with a real interface. A build server has no audio hardware.
+The stand-alone copy. 0.4.0 was built and checked on a Windows 11 PC (Python 3.14) with
+**Build exe.bat**, which runs `tools/build_exe.py` and then `tools/smoke_exe.py`:
+- No ASIO library in the folder or in the zip (308 files, 54 MB zipped, 134 MB unpacked).
+- The built exe passes its self-test (0.054 cent), loads the plain audio library, lists a MOTU M
+  Series under WASAPI, WDM-KS, DirectSound and MME with no ASIO entry, and opens its window.
+- On a copy of the folder, **Add ASIO.bat** fetched the file; the exe then loaded it and listed the
+  MOTU's own ASIO driver. A damaged file in its place left the app running with ASIO off and a
+  note saying why.
+- Not yet done with the built exe: measuring a real guitar start to finish. The same measuring
+  code did that from the source copy (see above).
+- The test suite below has only been run on Linux. `.github/workflows/build-exe.yml` is set up to
+  run it, the build and these checks on GitHub's Windows servers for later releases; it had not
+  run when 0.4.0 was made.
 
 On simulated signals (`python tests/run_all.py`, five suites):
 - Pitch engine, 132 stiff-string notes, 62 Hz to 1.3 kHz, 44.1 to 192 kHz: worst error 0.11 cent
@@ -238,8 +244,8 @@ Known limits:
 
 ## Changes in 0.4
 
-- A stand-alone Windows copy under Releases: unzip and run, nothing to install. It is built and
-  checked by GitHub's Windows build server (`.github/workflows/build-exe.yml`).
+- A stand-alone Windows copy under Releases: unzip and run, nothing to install. Each release zip
+  is made by `tools/build_exe.py` and checked by `tools/smoke_exe.py` (**Build exe.bat** runs both).
 - ASIO is optional. The app starts without an ASIO library, and picks one up from the `asio`
   folder or from the set-up's own download. The stand-alone copy ships without it.
 - `--out FILE` writes what `--list-devices` and `--selftest` print to a file (the exe has no
@@ -300,7 +306,7 @@ dependencies.
 ```
 Run Intonation Lab.bat      start here
 Check audio devices.bat     lists inputs per driver type
-Build exe.bat               makes the stand-alone copy on your own PC (runs tools/build_exe.py)
+Build exe.bat               makes and checks the stand-alone copy on your own PC (runs tools/)
 LICENSE, NOTICE             the license and the copyright notice
 asio/                       how to add ASIO to the stand-alone copy (README.txt, Add ASIO.bat)
 licenses/                   license texts that travel with the stand-alone copy
